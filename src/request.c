@@ -156,7 +156,7 @@ static int tws_AddQueryStringParameter(Tcl_Encoding encoding, Tcl_HashTable *que
 
     if (existing_entry_ptr != NULL) {
         // check if "key" already exists in "multivalueQueryStringParameters"
-        Tcl_HashEntry *existing_mv_entry_ptr = Tcl_FindHashEntry(query_string_parameters_HT_ptr, key_ptr);
+        Tcl_HashEntry *existing_mv_entry_ptr = Tcl_FindHashEntry(multivalue_query_string_parameters_HT_ptr, key_ptr);
 
         if (existing_mv_entry_ptr == NULL) {
             // it does not exist, create a new list and add the existing value from queryStringParameters
@@ -245,9 +245,8 @@ tws_ParseQueryStringParameters(Tcl_Encoding encoding, const char *query_string, 
 
 //                Tcl_DecrRefCount(multiValueQueryStringParametersPtr);
 //                Tcl_DecrRefCount(queryStringParametersPtr);
-                // todo: free hash table entries
-                Tcl_DeleteHashTable(&query_string_parameters_HT);
-                Tcl_DeleteHashTable(&multi_value_query_string_parameters_HT);
+                            tws_FreeParseHashTable(&query_string_parameters_HT);
+                tws_FreeParseHashTable(&multi_value_query_string_parameters_HT);
 
 //                SetResult("query string parse error");
                 return TCL_ERROR;
@@ -261,8 +260,8 @@ tws_ParseQueryStringParameters(Tcl_Encoding encoding, const char *query_string, 
 //            Tcl_DecrRefCount(multiValueQueryStringParametersPtr);
 //            Tcl_DecrRefCount(queryStringParametersPtr);
 
-            Tcl_DeleteHashTable(&query_string_parameters_HT);
-            Tcl_DeleteHashTable(&multi_value_query_string_parameters_HT);
+            tws_FreeParseHashTable(&query_string_parameters_HT);
+            tws_FreeParseHashTable(&multi_value_query_string_parameters_HT);
 
 //            SetResult("query string parse error");
             return TCL_ERROR;
@@ -278,9 +277,8 @@ tws_ParseQueryStringParameters(Tcl_Encoding encoding, const char *query_string, 
          entry = Tcl_NextHashEntry(&search)) {
         const char *key = Tcl_GetHashKey(&query_string_parameters_HT, entry);
         Tcl_DString *value_ds_ptr = Tcl_GetHashValue(entry);
-        Tcl_DStringAppend(parse_ds_ptr, key, -1);
-        Tcl_DStringAppend(parse_ds_ptr, " ", -1);
-        Tcl_DStringAppend(parse_ds_ptr, Tcl_DStringValue(value_ds_ptr), Tcl_DStringLength(value_ds_ptr));
+        Tcl_DStringAppendElement(parse_ds_ptr, key);
+        Tcl_DStringAppendElement(parse_ds_ptr, Tcl_DStringValue(value_ds_ptr));
     }
     Tcl_DStringEndSublist(parse_ds_ptr);
 
@@ -314,9 +312,8 @@ tws_ParseQueryStringParameters(Tcl_Encoding encoding, const char *query_string, 
 //    Tcl_DecrRefCount(multiValueQueryStringParametersPtr);
 //    Tcl_DecrRefCount(queryStringParametersPtr);
 
-    // todo: free hash table entries
-    Tcl_DeleteHashTable(&query_string_parameters_HT);
-    Tcl_DeleteHashTable(&multi_value_query_string_parameters_HT);
+    tws_FreeParseHashTable(&query_string_parameters_HT);
+    tws_FreeParseHashTable(&multi_value_query_string_parameters_HT);
     return TCL_OK;
 }
 

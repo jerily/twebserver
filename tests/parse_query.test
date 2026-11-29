@@ -1,0 +1,13 @@
+package require tcltest
+package require twebserver
+namespace import -force ::tcltest::test
+
+test parse_query-fields {separate fields and preserve decoded values} -body {
+    set query [dict get [::twebserver::parse_query {a=one+two&b=%7B&c=&d=x%00y}] queryStringParameters]
+    list [dict size $query] [dict get $query a] [dict get $query b] [dict get $query c] [binary encode hex [dict get $query d]]
+} -result [list 4 {one two} \{ {} 780079]
+
+test parse_query-repeated {preserve the first value and collect repeated values in order} -body {
+    set parsed [::twebserver::parse_query {a=one+two&b=x&a=&a=three}]
+    list [dict get $parsed queryStringParameters a] [dict get $parsed multiValueQueryStringParameters a]
+} -result {{one two} {{one two} {} three}}
