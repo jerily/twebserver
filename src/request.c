@@ -735,97 +735,60 @@ static int tws_ParseHeaders(const char **currPtr, const char *end, Tcl_HashTable
 
 }
 
-int tws_ParseBody(tws_conn_t *conn, const char *curr, const char *end, int *error_num) {
+/* Own the temporary key and value across insertion, including replacement
+ * of an existing key and failure to convert the request to a dictionary. */
+static int tws_PutRequestField(Tcl_Interp *interp, Tcl_Obj *request, const char *name, Tcl_Obj *value) {
+    Tcl_Obj *key = Tcl_NewStringObj(name, -1);
+    Tcl_IncrRefCount(key);
+    Tcl_IncrRefCount(value);
+    int status = Tcl_DictObjPut(interp, request, key, value);
+    Tcl_DecrRefCount(value);
+    Tcl_DecrRefCount(key);
+    return status;
+}
 
-    Tcl_Size content_length = end - curr;
+/* The complete body is in the receive buffer for both fixed and chunked
+ * requests. Store it as a value; its contents may include Tcl syntax. */
+int tws_SetRequestBody(Tcl_Interp *interp, tws_conn_t *conn) {
+    Tcl_Size length = conn->content_length;
+    if (length < 0 || length > Tcl_DStringLength(&conn->inout_ds) - conn->top_part_offset) {
+        return TCL_ERROR;
+    }
 
-    const char *content_type = conn->content_type;
-    size_t content_type_length = strnlen(content_type, sizeof(conn->content_type));
+    Tcl_Obj *request = conn->req_dict_ptr;
+    const char *bytes = Tcl_DStringValue(&conn->inout_ds) + conn->top_part_offset;
+    const char *type = conn->content_type;
+    int binary = length > 0 && tws_IsBinaryType(type, strlen(type));
+    if (tws_PutRequestField(interp, request, "isBase64Encoded", Tcl_NewBooleanObj(binary)) != TCL_OK) {
+        return TCL_ERROR;
+    }
+    if (!binary) {
+        return tws_PutRequestField(interp, request, "body", Tcl_NewStringObj(bytes, length));
+    }
 
-    DBG2(printf("content_type: %s\n", content_type));
-
-    int base64_encode_it = 0;
-    if (content_type_length > 0) {
-//        Tcl_Size content_type_length;
-//        const char *content_type = Tcl_GetStringFromObj(content_type_ptr, &content_type_length);
-        base64_encode_it = tws_IsBinaryType(content_type, content_type_length);
-        // check if binary mime type: application/* (except application/json and application/xml), image/*, audio/*, video/*
-        if (base64_encode_it && content_type_length >= 19 && content_type[0] == 'm' && content_type[9] == '/' && content_type[10] == 'f' && strncmp(content_type, "multipart/form-data", 19) == 0) {
-            // multipart/form-data
-            base64_encode_it = 1;
-            // find semicolon
-            const char *p = content_type + 19;
-            const char *content_type_end = content_type + content_type_length;
-            while (p < content_type_end && *p != ';') {
-                p++;
-            }
-            // skip semicolon
-            p++;
-            // skip spaces
-            while (p < content_type_end && CHARTYPE(space, *p) != 0) {
-                p++;
-            }
-            // check character by character if we have "boundary="
-            if (p + 9 < content_type_end && *p == 'b' && *(p + 1) == 'o' && *(p + 2) == 'u' && *(p + 3) == 'n' && *(p + 4) == 'd' && *(p + 5) == 'a' && *(p + 6) == 'r' && *(p + 7) == 'y' && *(p + 8) == '=') {
-                // skip "boundary="
-                p += 9;
-                // check if we have a boundary
-                if (p < content_type_end) {
-                    // remember the boundary
-//                    if (TCL_OK != Tcl_DictObjPut(interp, result_ptr, Tcl_NewStringObj("multipartBoundary", -1), Tcl_NewStringObj(p, content_type_end - p))) {
-//                        SetResult("dict put error");
-//                        return TCL_ERROR;
-//                    }
-                    Tcl_DStringAppend(&conn->parse_ds, " multipartBoundary ", -1);
-                    Tcl_DStringAppend(&conn->parse_ds, p, content_type_end - p);
+    if (strncmp(type, "multipart/form-data", 19) == 0) {
+        const char *param = strchr(type + 19, ';');
+        if (param != NULL) {
+            param++;
+            while (CHARTYPE(space, *param)) {param++;}
+            if (strncmp(param, "boundary=", 9) == 0 && param[9] != '\0') {
+                if (tws_PutRequestField(interp, request, "multipartBoundary",
+                                        Tcl_NewStringObj(param + 9, -1)) != TCL_OK) {
+                    return TCL_ERROR;
                 }
             }
         }
     }
 
-//    if (TCL_OK != Tcl_DictObjPut(interp, result_ptr, Tcl_NewStringObj("isBase64Encoded", -1), Tcl_NewBooleanObj(base64_encode_it))) {
-//        SetResult("dict put error");
-//        return TCL_ERROR;
-//    }
-
-    Tcl_DStringAppend(&conn->parse_ds, " isBase64Encoded ", -1);
-    Tcl_DStringAppend(&conn->parse_ds, base64_encode_it ? "1" : "0", 1);
-
-    if (base64_encode_it) {
-        // base64 encode the body and remember as "body"
-        char *body = ckalloc(content_length * 2);
-        Tcl_Size body_length;
-        if (base64_encode(curr, content_length, body, &body_length)) {
-            ckfree(body);
-//            SetResult("base64_encode failed");
-            *error_num = ERROR_BASE64_ENCODE_BODY;
-            return TCL_ERROR;
-        }
-//        if (TCL_OK != Tcl_DictObjPut(interp, result_ptr, Tcl_NewStringObj("body", -1), Tcl_NewStringObj(body, body_length))) {
-//            ckfree(body);
-//            SetResult("dict put error");
-//            return TCL_ERROR;
-//        }
-
-        Tcl_DStringAppend(&conn->parse_ds, " body ", -1);
-        Tcl_DStringStartSublist(&conn->parse_ds);
-        Tcl_DStringAppend(&conn->parse_ds, body, body_length);
-        Tcl_DStringEndSublist(&conn->parse_ds);
-
-        ckfree(body);
-    } else {
-        // mark the end of the token and remember as "body"
-        char *body = tws_strndup(curr, content_length);
-
-        Tcl_DStringAppend(&conn->parse_ds, " body ", -1);
-        Tcl_DStringStartSublist(&conn->parse_ds);
-        Tcl_DStringAppend(&conn->parse_ds, body, content_length);
-        Tcl_DStringEndSublist(&conn->parse_ds);
-
-        ckfree(body);
+    Tcl_Size encoded_length;
+    char *encoded = ckalloc(4 * (((size_t)length + 2) / 3) + 1);
+    if (base64_encode(bytes, length, encoded, &encoded_length) != TCL_OK) {
+        ckfree(encoded);
+        return TCL_ERROR;
     }
-
-    return TCL_OK;
+    Tcl_Obj *body = Tcl_NewStringObj(encoded, encoded_length);
+    ckfree(encoded);
+    return tws_PutRequestField(interp, request, "body", body);
 }
 
 int tws_ParseRequest(tws_conn_t *conn, int *error_num) {
@@ -1174,20 +1137,4 @@ int tws_ParseChunkedBody(tws_conn_t *conn) {
         conn->body_state = size == 0 ? TWS_CHUNK_TRAILERS : TWS_CHUNK_DATA;
     }
     return TCL_OK;
-}
-
-int tws_ParseBottomPart(tws_conn_t *conn, int *error_num) {
-    DBG2(printf("parse bottom part\n"));
-
-    if (conn->content_length > 0) {
-        const char *remaining_unprocessed_ptr = Tcl_DStringValue(&conn->inout_ds) + conn->top_part_offset;
-        const char *end = Tcl_DStringValue(&conn->inout_ds) + Tcl_DStringLength(&conn->inout_ds);
-        if (TCL_OK != tws_ParseBody(conn, remaining_unprocessed_ptr, end, error_num)) {
-            return TCL_ERROR;
-        }
-    }
-
-    return TCL_OK;
-    handle_error:
-    return TCL_ERROR;
 }

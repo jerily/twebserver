@@ -14,9 +14,8 @@ int tws_UrlDecode(Tcl_Encoding encoding, const char *value, Tcl_Size value_lengt
 int tws_ParseRequest(tws_conn_t *conn, int *error_num);
 int tws_ParseConnectionKeepalive(Tcl_HashTable *headers_HT_ptr, int *keepalive);
 int tws_ParseAcceptEncoding(Tcl_HashTable *headers_HT_ptr, tws_compression_method_t *compression);
-int tws_ParseBody(tws_conn_t *conn, const char *curr, const char *end, int *error_num);
+int tws_SetRequestBody(Tcl_Interp *interp, tws_conn_t *conn);
 int tws_ParseTopPart(tws_conn_t *conn, int *error_num);
-int tws_ParseBottomPart(tws_conn_t *conn, int *error_num);
 int tws_ParseChunkedBody(tws_conn_t *conn);
 int tws_ParseQueryStringParameters(Tcl_Encoding encoding, const char *query_string, Tcl_Size query_string_length, Tcl_DString *parse_ds_ptr, int *error_num);
 
