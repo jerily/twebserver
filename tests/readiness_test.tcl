@@ -410,6 +410,15 @@ namespace eval ::readiness {
             check {[dict get $headers transfer-encoding] eq "chunked"} "expected chunked response"
             check {$body eq [string repeat x 12582912]} "chunked body mismatch"
         } -result {}
+    test readiness-json-body {JSON string values round-trip through the request dictionary} \
+        -setup start -cleanup stop -body {
+            set payload [encoding convertto utf-8 [format {{"message":"café %c"}} 123]]
+            set channel [connect]
+            send $channel "POST /echo HTTP/1.1\r\nConnection: keep-alive\r\nContent-Type: application/json\r\nContent-Length: [string length $payload]\r\n\r\n$payload"
+            expect $channel $payload
+            send $channel "POST /echo HTTP/1.1\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n[format %x [string length $payload]]\r\n$payload\r\n0\r\n\r\n"
+            expect $channel $payload
+        }
     test readiness-chunked-request {HTTP and TLS decode binary chunks and reset framing on keepalive} \
         -setup start -cleanup stop -body {
             set values {}

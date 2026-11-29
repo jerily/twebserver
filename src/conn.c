@@ -612,10 +612,6 @@ static int tws_ShouldParseTopPart(tws_conn_t *conn) {
     return Tcl_DStringLength(&conn->parse_ds) == 0 && Tcl_DStringLength(&conn->inout_ds) > 0 && tws_FoundBlankLine(conn);
 }
 
-static int tws_ShouldParseBottomPart(tws_conn_t *conn) {
-    return conn->content_length > 0;
-}
-
 static int tws_ShouldReadMore(tws_conn_t *conn) {
     if (conn->body_state != TWS_BODY_FIXED) {
         return conn->body_state != TWS_CHUNK_DONE;
@@ -721,24 +717,6 @@ static int tws_HandleRecv(tws_conn_t *conn) {
         return 0;
     }
 
-    if (tws_ShouldParseBottomPart(conn)) {
-        int error_num = 0;
-        if (TCL_OK != tws_ParseBottomPart(conn, &error_num)) {
-            fprintf(stderr, "ParseBottomPart failed: %s\n", tws_parse_error_messages[error_num]);
-            tws_CloseConn(conn, 1);
-            return 1;
-        }
-    } else {
-        DBG2(printf("conn->parse_ds len: %ld\n", Tcl_DStringLength(&conn->parse_ds)));
-
-        if (!Tcl_DStringLength(&conn->parse_ds)) {
-            DBG2(printf("parse ds is empty, inout_ds: %s\n", Tcl_DStringValue(&conn->inout_ds)));
-            conn->ready = 1;
-            // ProcessEventInThread will return Bad Request and close the connection
-            return 1;
-        }
-    }
-
     DBG2(printf("HandleRecv done\n"));
 
     conn->ready = 1;
@@ -804,25 +782,6 @@ int tws_HandleTermEventInThread(Tcl_Event *evPtr, int flags) {
     return 1;
 }
 
-static int tws_SetDefaultBodyIfNeeded(Tcl_Interp *interp, tws_conn_t *conn) {
-    if (!conn->content_length) {
-        if (TCL_OK !=
-            Tcl_DictObjPut(interp, conn->req_dict_ptr, Tcl_NewStringObj("isBase64Encoded", -1),
-                           Tcl_NewBooleanObj(0))) {
-            fprintf(stderr, "failed to write to dict 1\n");
-            tws_CloseConn(conn, 1);
-            return TCL_ERROR;
-        }
-        if (TCL_OK !=
-            Tcl_DictObjPut(interp, conn->req_dict_ptr, Tcl_NewStringObj("body", -1), Tcl_NewStringObj("", -1))) {
-            fprintf(stderr, "failed to write to dict 2\n");
-            tws_CloseConn(conn, 1);
-            return TCL_ERROR;
-        }
-    }
-    return TCL_OK;
-}
-
 static int tws_HandleProcessEventInThread(Tcl_Event *evPtr, int flags) {
     UNUSED(flags);
 
@@ -878,7 +837,11 @@ static int tws_HandleProcessEventInThread(Tcl_Event *evPtr, int flags) {
             Tcl_ResetResult(dataPtr->interp);
 #endif
             Tcl_IncrRefCount(conn->req_dict_ptr);
-            if (TCL_OK != tws_SetDefaultBodyIfNeeded(dataPtr->interp, conn)) {
+            if (TCL_OK != tws_SetRequestBody(dataPtr->interp, conn)) {
+                conn->keepalive = 0;
+                if (TCL_OK != tws_ReturnError(dataPtr->interp, conn, 400, "Bad Request")) {
+                    tws_CloseConn(conn, 1);
+                }
                 Tcl_RestoreInterpState(dataPtr->interp, interp_state);
                 return 1;
             }
